@@ -1,0 +1,9 @@
+# Sider AI Extension
+
+node_modules/
+.next/
+out/
+dist/
+.env.local
+.DS_Store
+*.log

@@ -1,0 +1,4 @@
+- [ ] Update content.js to add pageContent variable and fetch page content on init
+- [ ] Update system prompt in content.js sendMessage to include restriction and page content
+- [ ] Add quick action buttons for summarize and translate in content.js panel
+- [ ] Add event listeners for the new buttons
