@@ -1,866 +1,1491 @@
-// Content script for Sider AI extension
-console.log('Sider AI content script loaded');
+// content.js
 
-// Groq API Configuration
-const GROQ_API_KEY = process.env.NEXT_PUBLIC_GROQ_API_KEY;
-const GROQ_API_URL = 'https://api.groq.com/openai/v1/chat/completions';
-
-// Create floating icon
-function createFloatingIcon() {
-  const icon = document.createElement('div');
-  icon.id = 'sider-ai-floating-icon';
-  icon.innerHTML = `
-    <svg width="32" height="32" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
-      <circle cx="16" cy="16" r="16" fill="url(#gradient)"/>
-      <path d="M16 8L20 12H18V16H20L16 20L12 16H14V12H12L16 8Z" fill="white"/>
-      <defs>
-        <linearGradient id="gradient" x1="0" y1="0" x2="32" y2="32">
-          <stop offset="0%" stop-color="#6366f1"/>
-          <stop offset="100%" stop-color="#8b5cf6"/>
-        </linearGradient>
-      </defs>
-    </svg>
-  `;
-
-  icon.addEventListener('click', () => {
-    toggleSiderPanel();
-  });
-
-  document.body.appendChild(icon);
+// Helper: normalize whitespace and remove excessive newlines
+function normalizeText(s) {
+    return s.replace(/\u00A0/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
-// Create Sider AI Panel
-let siderPanel = null;
-let conversationHistory = [];
-let pageContent = '';
+// Extract sentences / paragraphs containing the keyword and include small context window
+function extractRelatedContent(keyword) {
+    if (!keyword) return '';
 
-function createSiderPanel() {
-  if (siderPanel) return siderPanel;
+    const bodyText = document.body.innerText || '';
+    const text = normalizeText(bodyText);
+    if (!text) return '';
 
-  const panel = document.createElement('div');
-  panel.id = 'sider-ai-panel';
-  panel.innerHTML = `
-    <div class="sider-panel-header">
-      <div class="sider-header-content">
-        <div class="sider-icon">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
-            <path d="M12 4L16 8H14V12H16L12 16L8 12H10V8H8L12 4Z" fill="white"/>
-          </svg>
-        </div>
-        <div class="sider-title">
-          <h3>Sider AI Assistant</h3>
-          <p>Powered by Groq AI</p>
-        </div>
-      </div>
-      <div class="sider-header-actions">
-        <button class="sider-theme-toggle" id="sider-theme-toggle" title="Toggle theme">
-          <svg width="18" height="18" viewBox="0 0 20 20" fill="currentColor" class="theme-icon-light">
-            <path d="M10 2a1 1 0 011 1v1a1 1 0 11-2 0V3a1 1 0 011-1zm4 8a4 4 0 11-8 0 4 4 0 018 0zm-.464 4.95l.707.707a1 1 0 001.414-1.414l-.707-.707a1 1 0 00-1.414 1.414zm2.12-10.607a1 1 0 010 1.414l-.706.707a1 1 0 11-1.414-1.414l.707-.707a1 1 0 011.414 0zM17 11a1 1 0 100-2h-1a1 1 0 100 2h1zm-7 4a1 1 0 011 1v1a1 1 0 11-2 0v-1a1 1 0 011-1zM5.05 6.464A1 1 0 106.465 5.05l-.708-.707a1 1 0 00-1.414 1.414l.707.707zm1.414 8.486l-.707.707a1 1 0 01-1.414-1.414l.707-.707a1 1 0 011.414 1.414zM4 11a1 1 0 100-2H3a1 1 0 000 2h1z"/>
-          </svg>
-          <svg width="18" height="18" viewBox="0 0 20 20" fill="currentColor" class="theme-icon-dark" style="display:none;">
-            <path d="M17.293 13.293A8 8 0 016.707 2.707a8.001 8.001 0 1010.586 10.586z"/>
-          </svg>
-        </button>
-        <button class="sider-close-btn" id="sider-close-btn" title="Close">
-          <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor">
-            <path d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z"/>
-          </svg>
-        </button>
-      </div>
-    </div>
-    
-    <button class="side-menu-toggle" id="side-menu-toggle" title="Quick Actions">
-      <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
-        <circle cx="8" cy="3" r="1.5"/>
-        <circle cx="8" cy="8" r="1.5"/>
-        <circle cx="8" cy="13" r="1.5"/>
-      </svg>
-    </button>
-    
-    <div class="sider-side-menu" id="sider-panel-side-menu">
-      <button class="panel-side-icon" id="panel-side-summarize" title="Summarize Page">
-        <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor">
-          <path d="M2 4h12v1H2V4zm0 3h12v1H2V7zm0 3h8v1H2v-1z"/>
-        </svg>
-      </button>
-      <button class="panel-side-icon" id="panel-side-translate" title="Translate Page">
-        <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor">
-          <circle cx="8" cy="8" r="6"/>
-          <path d="M8 2v12M2 8h12"/>
-        </svg>
-      </button>
-      <button class="panel-side-icon" id="panel-side-read" title="Read This Page">
-        <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor">
-          <path d="M4 2h8a2 2 0 012 2v8a2 2 0 01-2 2H4a2 2 0 01-2-2V4a2 2 0 012-2zm1 3h6v1H5V5zm0 2h6v1H5V7zm0 2h4v1H5V9z"/>
-        </svg>
-      </button>
-    </div>
-    
-    <div class="sider-messages" id="sider-messages">
-      <div class="sider-welcome">
-        <div class="sider-welcome-icon">
-          <svg width="48" height="48" viewBox="0 0 24 24" fill="none">
-            <path d="M12 4L16 8H14V12H16L12 16L8 12H10V8H8L12 4Z" fill="url(#grad2)"/>
-            <defs>
-              <linearGradient id="grad2" x1="8" y1="4" x2="16" y2="16">
-                <stop offset="0%" stop-color="#6366f1"/>
-                <stop offset="100%" stop-color="#8b5cf6"/>
-              </linearGradient>
-            </defs>
-          </svg>
-        </div>
-        <h2>Welcome to Sider AI</h2>
-        <p>Select text and click Explain, Expand, or Ask AI to get started.</p>
-      </div>
-    </div>
-    <div class="sider-input-container">
-      <textarea
-        id="sider-input"
-        placeholder="Ask me anything..."
-        rows="2"
-      ></textarea>
-      <button id="sider-send-btn" class="sider-send-btn">
-        <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor">
-          <path d="M2 3l16 7-16 7V3zm2 11.5V12l8-2-8-2V5.5L15.5 10 4 14.5z"/>
-        </svg>
-      </button>
-    </div>
-  `;
+    // Split into paragraphs first (a bit more meaningful than single sentences on many pages)
+    const paragraphs = text.split(/\n{1,}|\r\n{1,}|(?<=\.)\s{2,}/).map(p => p.trim()).filter(Boolean);
 
-  document.body.appendChild(panel);
-  siderPanel = panel;
+    const k = keyword.toLowerCase();
 
-  // Add event listeners
-  document.getElementById('sider-close-btn').addEventListener('click', closeSiderPanel);
-  document.getElementById('sider-send-btn').addEventListener('click', sendMessage);
-  document.getElementById('sider-theme-toggle').addEventListener('click', toggleTheme);
-
-  // Side menu toggle
-  document.getElementById('side-menu-toggle').addEventListener('click', () => {
-    const menu = document.getElementById('sider-panel-side-menu');
-    menu.classList.toggle('menu-open');
-  });
-
-  // Panel side menu listeners
-  document.getElementById('panel-side-summarize').addEventListener('click', () => {
-    const prompt = 'Please provide a concise summary of the current page content.';
-    const inputField = document.getElementById('sider-input');
-    inputField.value = prompt;
-    setTimeout(() => sendMessage(), 300);
-  });
-
-  document.getElementById('panel-side-translate').addEventListener('click', () => {
-    showLanguageSelector();
-  });
-
-  document.getElementById('panel-side-read').addEventListener('click', () => {
-    showReadPageInterface();
-  });
-
-  const inputField = document.getElementById('sider-input');
-  inputField.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      sendMessage();
+    // Find paragraphs containing keyword (simple substring match)
+    const matches = [];
+    for (let i = 0; i < paragraphs.length; i++) {
+        const p = paragraphs[i];
+        if (p.toLowerCase().includes(k)) {
+            // include prev and next paragraph as light context if available
+            const contextParts = [];
+            if (i - 1 >= 0) contextParts.push(paragraphs[i - 1]);
+            contextParts.push(p);
+            if (i + 1 < paragraphs.length) contextParts.push(paragraphs[i + 1]);
+            matches.push(contextParts.join('\n\n'));
+        }
     }
-  });
 
-  // Load saved theme
-  const savedTheme = localStorage.getItem('sider-theme') || 'light';
-  if (savedTheme === 'dark') {
-    panel.classList.add('sider-dark-mode');
-    updateThemeIcon(true);
-  }
+    // Fallback: if no paragraph matches, try sentence-level matching
+    if (matches.length === 0) {
+        const sentences = text.split(/(?<=[.?!])\s+/);
+        for (const s of sentences) {
+            if (s.toLowerCase().includes(k)) {
+                matches.push(s);
+            }
+        }
+    }
 
-  return panel;
+    // Join matches, dedupe a bit, and limit to ~20k chars to avoid huge payloads
+    let joined = Array.from(new Set(matches)).join('\n\n---\n\n');
+    const limit = 20000;
+    if (joined.length > limit) joined = joined.substring(0, limit) + '... [truncated]';
+
+    return joined;
 }
 
-// Listen for messages from background script
+// Message listener from popup or background
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-  if (request.action === 'siderContextAction') {
-    const { actionType, text } = request;
-    let prompt = '';
-    let autoSend = false;
-
-    if (actionType === 'explain') {
-      prompt = `Please explain the following text in detail:\n\n${text}`;
-      autoSend = true;
-    } else if (actionType === 'expand') {
-      prompt = `Please expand on the following text with more details and context:\n\n${text}`;
-      autoSend = true;
-    } else if (actionType === 'ask') {
-      prompt = text;
-      autoSend = false;
+    if (!request || !request.action) {
+        sendResponse({ error: 'No action specified' });
+        return true;
     }
 
-    openSiderPanel(prompt, autoSend);
-  }
+    if (request.action === "getPageContent") {
+        const content = normalizeText(document.body.innerText || '');
+        sendResponse({ content });
+        return true;
+    }
+
+    if (request.action === "searchKeyword") {
+        try {
+            const keyword = request.keyword || '';
+            const result = extractRelatedContent(keyword);
+            sendResponse({ result });
+        } catch (err) {
+            sendResponse({ error: err.message || 'extract error' });
+        }
+        return true;
+    }
+
+    // default
+    sendResponse({ error: 'unknown action' });
+    return true;
 });
 
-function toggleTheme() {
-  const panel = document.getElementById('sider-ai-panel');
-  const isDark = panel.classList.toggle('sider-dark-mode');
-  localStorage.setItem('sider-theme', isDark ? 'dark' : 'light');
-  updateThemeIcon(isDark);
-}
+// Floating button feature
 
-function updateThemeIcon(isDark) {
-  const lightIcon = document.querySelector('.theme-icon-light');
-  const darkIcon = document.querySelector('.theme-icon-dark');
-  if (lightIcon && darkIcon) {
-    lightIcon.style.display = isDark ? 'none' : 'block';
-    darkIcon.style.display = isDark ? 'block' : 'none';
-  }
-}
+// API Configuration (same as popup.js)
+const GROQ_API_KEY = 'test_key';
+const GROQ_API_URL = 'https://api.groq.com/openai/v1/chat/completions';
 
-function toggleSiderPanel() {
-  const panel = createSiderPanel();
-  if (panel.classList.contains('sider-panel-open')) {
-    closeSiderPanel();
-  } else {
-    openSiderPanel();
-  }
-}
+// State - Load from localStorage on initialization
+let conversationHistory = JSON.parse(localStorage.getItem('siderConversationHistory') || '[]');
+let pageContent = '';
 
-function openSiderPanel(message = '', autoSend = false) {
-  const panel = createSiderPanel();
-  panel.classList.add('sider-panel-open');
-
-  if (message) {
-    document.getElementById('sider-input').value = message;
-    if (autoSend) {
-      setTimeout(() => sendMessage(), 300);
+// Inject floating icon
+function injectFloatingIcon() {
+    // Check if icon already exists to avoid duplicates
+    if (document.getElementById('sider-ai-floating-icon')) {
+        return;
     }
-  }
-}
-
-function closeSiderPanel() {
-  if (siderPanel) {
-    siderPanel.classList.remove('sider-panel-open');
-  }
-}
-
-// Send message to Groq AI
-async function sendMessage() {
-  const input = document.getElementById('sider-input');
-  const sendBtn = document.getElementById('sider-send-btn');
-  const messagesContainer = document.getElementById('sider-messages');
-  const message = input.value.trim();
-
-  // Validation
-  if (!message) {
-    input.focus();
-    return;
-  }
-
-  // Disable input during processing
-  input.disabled = true;
-  sendBtn.disabled = true;
-
-  // Clear welcome message
-  const welcome = messagesContainer.querySelector('.sider-welcome');
-  if (welcome) welcome.remove();
-
-  // Add user message
-  addMessage('user', message);
-  input.value = '';
-
-  // Show loading
-  const loadingId = addLoadingMessage();
-
-  try {
-    console.log('Sending to Groq AI:', message);
-
-    let systemContent = 'You are Sider AI. Your task is to assist the user with the content of the current web page. ';
-    systemContent += 'Rules: 1. You must ONLY answer questions or perform tasks directly related to the provided page content or selected text. ';
-    systemContent += '2. If the user asks a question unrelated to the page content, you must reply exactly: "I can only answer questions about the current page\'s content." ';
-    systemContent += '3. When explaining text, be thorough but easy to understand. ';
-    systemContent += '4. When expanding text, add relevant context and details based on the page content. ';
-
-    if (pageContent) {
-      // Truncate page content if too long to avoid token limits (approx 15000 chars)
-      const truncatedContent = pageContent.substring(0, 15000);
-      systemContent += `\n\nContext (Current Page Content):\n${truncatedContent}`;
+    
+    const icon = document.createElement('div');
+    icon.id = 'sider-ai-floating-icon';
+    icon.innerHTML = `
+        <div style="width:100%;height:100%;border-radius:8px;background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);display:flex;align-items:center;justify-content:center;">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+                <path d="M12 4L16 8H14V12H16L12 16L8 12H10V8H8L12 4Z" fill="white"/>
+            </svg>
+        </div>
+    `;
+    document.body.appendChild(icon);
+    icon.addEventListener('click', togglePanel);
+    
+    // Check if panel should be open from previous state
+    const panelState = localStorage.getItem('siderPanelOpen');
+    if (panelState === 'true') {
+        // Wait a bit for page to settle, then open panel
+        setTimeout(() => {
+            togglePanel();
+        }, 500);
     }
+}
 
-    const response = await fetch(GROQ_API_URL, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${GROQ_API_KEY}`
-      },
-      body: JSON.stringify({
-        model: 'llama-3.3-70b-versatile',
-        messages: [
-          {
-            role: 'system',
-            content: systemContent
-          },
-          ...conversationHistory,
-          {
-            role: 'user',
-            content: message
-          }
-        ],
-        temperature: 0.7,
-        max_tokens: 2048,
-        top_p: 1,
-        stream: false
-      })
+// Add a Clear Chat button to the panel header
+function injectPanel() {
+    const panel = document.createElement('div');
+    panel.id = 'sider-ai-panel';
+    panel.innerHTML = `
+        <div class="sider-panel-header">
+            <div class="sider-header-content">
+                <div class="sider-icon">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+                        <path d="M12 4L16 8H14V12H16L12 16L8 12H10V8H8L12 4Z" fill="white"/>
+                    </svg>
+                </div>
+                <div class="sider-title">
+                    <h3>Sider AI</h3>
+                    <p>Your AI Assistant</p>
+                </div>
+            </div>
+            <div class="sider-header-actions">
+                <button class="sider-clear-chat-btn" id="sider-clear-chat-btn" title="Clear Chat">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+                    </svg>
+                </button>
+                <button class="sider-theme-toggle" id="sider-theme-toggle">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+                    </svg>
+                </button>
+                <button class="sider-close-btn" id="sider-close-btn">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <line x1="18" y1="6" x2="6" y2="18"></line>
+                        <line x1="6" y1="6" x2="18" y2="18"></line>
+                    </svg>
+                </button>
+            </div>
+        </div>
+        <div class="sider-messages" id="sider-messages">
+            <div class="sider-welcome">
+                <div class="sider-welcome-icon">
+                    <svg width="32" height="32" viewBox="0 0 24 24" fill="none">
+                        <path d="M12 4L16 8H14V12H16L12 16L8 12H10V8H8L12 4Z" fill="white"/>
+                    </svg>
+                </div>
+                <h2>Hi, I'm Sider AI</h2>
+                <p>I can help you explain, expand, or answer questions about any text. How can I assist you today?</p>
+            </div>
+        </div>
+        <div class="sider-input-container">
+            <div class="sider-quick-actions" id="sider-quick-actions">
+                <div class="sider-quick-action" data-prompt="Summarize this for me">✨ Summarize</div>
+                <div class="sider-quick-action" data-prompt="Explain this in simple terms">💡 Explain</div>
+                <div class="sider-quick-action" data-prompt="Translate to English">🌐 Translate</div>
+                <div class="sider-quick-action" id="sider-property-btn">🏠 Property</div>
+            </div>
+            <div class="sider-input-wrapper">
+                <textarea id="sider-input" placeholder="Ask me anything..." rows="1"></textarea>
+                <button class="sider-send-btn" id="sider-send-btn">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z" />
+                    </svg>
+                </button>
+            </div>
+        </div>
+    `;
+    document.body.appendChild(panel);
+
+    // Setup event listeners
+    setupPanelEventListeners();
+    setupChatLogic();
+    
+    // If there's existing conversation, restore it
+    if (conversationHistory.length > 0) {
+        setTimeout(() => {
+            restoreChatHistory();
+        }, 100);
+    }
+}
+
+// Update panel restoration to load conversation history
+function restoreChatHistory() {
+    const messagesContainer = document.getElementById('sider-messages');
+    if (!messagesContainer) return;
+    
+    // Clear existing messages except welcome
+    const existingMessages = messagesContainer.querySelectorAll('.sider-message');
+    existingMessages.forEach(msg => {
+        if (!msg.classList.contains('sider-welcome')) {
+            msg.remove();
+        }
+    });
+    
+    // Remove welcome message if there's conversation history
+    if (conversationHistory.length > 0) {
+        const welcome = document.querySelector('.sider-welcome');
+        if (welcome) welcome.remove();
+    }
+    
+    // Restore all messages from history
+    conversationHistory.forEach(msg => {
+        addMessage(msg.role, msg.content);
+    });
+}
+
+// Toggle panel visibility
+function togglePanel() {
+    const panel = document.getElementById('sider-ai-panel');
+    
+    if (panel) {
+        const isOpening = !panel.classList.contains('sider-panel-open');
+        panel.classList.toggle('sider-panel-open');
+        
+        // Store panel state
+        localStorage.setItem('siderPanelOpen', isOpening ? 'true' : 'false');
+        
+        // Show/hide floating icon
+        const floatingIcon = document.getElementById('sider-ai-floating-icon');
+        if (floatingIcon) {
+            floatingIcon.style.display = isOpening ? 'none' : 'block';
+        }
+    } else {
+        injectPanel();
+        setTimeout(() => {
+            const newPanel = document.getElementById('sider-ai-panel');
+            if (newPanel) {
+                newPanel.classList.add('sider-panel-open');
+                localStorage.setItem('siderPanelOpen', 'true');
+                
+                // Hide floating icon
+                const floatingIcon = document.getElementById('sider-ai-floating-icon');
+                if (floatingIcon) {
+                    floatingIcon.style.display = 'none';
+                }
+            }
+        }, 10);
+    }
+}
+
+// Update setupPanelEventListeners to handle clear chat button
+function setupPanelEventListeners() {
+    const closeBtn = document.getElementById('sider-close-btn');
+    const themeToggle = document.getElementById('sider-theme-toggle');
+    const clearChatBtn = document.getElementById('sider-clear-chat-btn');
+    const input = document.getElementById('sider-input');
+    const sendBtn = document.getElementById('sider-send-btn');
+    const quickActions = document.querySelectorAll('.sider-quick-action');
+
+    if (closeBtn) closeBtn.addEventListener('click', () => {
+        document.getElementById('sider-ai-panel').classList.remove('sider-panel-open');
+        
+        // Show floating icon
+        const floatingIcon = document.getElementById('sider-ai-floating-icon');
+        if (floatingIcon) floatingIcon.style.display = 'block';
+        
+        // Update panel state and clear temporary state
+        localStorage.setItem('siderPanelOpen', 'false');
+        localStorage.removeItem('siderPanelState');
     });
 
-    console.log('Response status:', response.status);
+    if (clearChatBtn) clearChatBtn.addEventListener('click', () => {
+        if (confirm('Are you sure you want to clear the chat history?')) {
+            clearConversationHistory();
+            
+            // Clear the messages container
+            const messagesContainer = document.getElementById('sider-messages');
+            if (messagesContainer) {
+                // Remove all messages
+                messagesContainer.innerHTML = '';
+                
+                // Add back the welcome message
+                const welcomeDiv = document.createElement('div');
+                welcomeDiv.className = 'sider-welcome';
+                welcomeDiv.innerHTML = `
+                    <div class="sider-welcome-icon">
+                        <svg width="32" height="32" viewBox="0 0 24 24" fill="none">
+                            <path d="M12 4L16 8H14V12H16L12 16L8 12H10V8H8L12 4Z" fill="white"/>
+                        </svg>
+                    </div>
+                    <h2>Hi, I'm Sider AI</h2>
+                    <p>I can help you explain, expand, or answer questions about any text. How can I assist you today?</p>
+                `;
+                messagesContainer.appendChild(welcomeDiv);
+            }
+        }
+    });
 
-    if (!response.ok) {
-      const errorData = await response.json().catch(() => ({}));
-      console.error('API Error:', errorData);
+    if (themeToggle) themeToggle.addEventListener('click', () => {
+        document.body.classList.toggle('sider-dark-mode');
+    });
 
-      let errorMessage = 'Failed to get response from AI.';
-      if (response.status === 401) {
-        errorMessage = 'Authentication failed. Please check API key.';
-      } else if (response.status === 429) {
-        errorMessage = 'Rate limit exceeded. Please wait a moment and try again.';
-      } else if (errorData.error?.message) {
-        errorMessage = errorData.error.message;
-      }
-
-      throw new Error(errorMessage);
+    if (input) {
+        input.addEventListener('input', () => {
+            input.style.height = 'auto';
+            input.style.height = Math.min(input.scrollHeight, 120) + 'px';
+        });
+        input.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                sendMessage();
+            }
+        });
     }
 
-    const data = await response.json();
-    console.log('API Response:', data);
+    if (sendBtn) sendBtn.addEventListener('click', sendMessage);
 
-    if (!data.choices || !data.choices[0] || !data.choices[0].message) {
-      throw new Error('Invalid response format from AI');
-    }
+    quickActions.forEach(action => {
+        if (action.id === 'sider-property-btn') return;
+        action.addEventListener('click', () => {
+            const prompt = action.dataset.prompt;
+            if (input) input.value = prompt;
+            sendMessage();
+        });
+    });
 
-    const aiResponse = data.choices[0].message.content;
-
-    // Update conversation history
-    conversationHistory.push(
-      { role: 'user', content: message },
-      { role: 'assistant', content: aiResponse }
-    );
-
-    // Remove loading and add AI response
-    removeLoadingMessage(loadingId);
-    addMessage('assistant', aiResponse);
-
-  } catch (error) {
-    console.error('Groq API Error:', error);
-    removeLoadingMessage(loadingId);
-    addMessage('assistant', '❌ ' + error.message);
-  } finally {
-    // Re-enable input
-    input.disabled = false;
-    sendBtn.disabled = false;
-    input.focus();
-  }
+    const propertyBtn = document.getElementById('sider-property-btn');
+    if (propertyBtn) propertyBtn.addEventListener('click', handlePropertyClick);
 }
 
+// Setup chat logic (adapted from popup.js)
+function setupChatLogic() {
+    // Get page content directly
+    pageContent = normalizeText(document.body.innerText || '');
+}
+
+// UI helpers
 function addMessage(role, content) {
-  const messagesContainer = document.getElementById('sider-messages');
-  const messageDiv = document.createElement('div');
-  messageDiv.className = `sider-message sider-message-${role}`;
+    const messagesContainer = document.getElementById('sider-messages');
+    if (!messagesContainer) return;
+    const messageDiv = document.createElement('div');
+    messageDiv.className = `sider-message sider-message-${role}`;
 
-  const messageContent = document.createElement('div');
-  messageContent.className = 'sider-message-content';
+    const messageContent = document.createElement('div');
+    messageContent.className = 'sider-message-content';
 
-  const bubble = document.createElement('div');
-  bubble.className = 'sider-message-bubble';
-  bubble.textContent = content;
+    const bubble = document.createElement('div');
+    bubble.className = 'sider-message-bubble';
+    bubble.textContent = content;
 
-  messageContent.appendChild(bubble);
+    messageContent.appendChild(bubble);
 
-  // Add copy button for assistant messages
-  if (role === 'assistant') {
-    const copyBtn = document.createElement('button');
-    copyBtn.className = 'sider-copy-btn';
-    copyBtn.innerHTML = `
-      <svg width="14" height="14" viewBox="0 0 20 20" fill="currentColor">
-        <path d="M8 3a1 1 0 011-1h2a1 1 0 110 2H9a1 1 0 01-1-1z"/>
-        <path d="M6 3a2 2 0 00-2 2v11a2 2 0 002 2h8a2 2 0 002-2V5a2 2 0 00-2-2 3 3 0 01-3 3H9a3 3 0 01-3-3z"/>
-      </svg>
-      <span>Copy</span>
-    `;
-    copyBtn.addEventListener('click', () => copyToClipboard(content, copyBtn));
-    messageContent.appendChild(copyBtn);
-  }
+    if (role === 'assistant') {
+        const actions = document.createElement('div');
+        actions.className = 'sider-message-actions';
 
-  messageDiv.appendChild(messageContent);
-  messagesContainer.appendChild(messageDiv);
+        const copyBtn = document.createElement('button');
+        copyBtn.className = 'sider-copy-btn';
+        copyBtn.textContent = '📋 Copy';
+        copyBtn.addEventListener('click', () => {
+            navigator.clipboard.writeText(content).then(() => {
+                copyBtn.textContent = '✓ Copied';
+                setTimeout(() => copyBtn.textContent = '📋 Copy', 2000);
+            });
+        });
 
-  // Scroll to bottom
-  messagesContainer.scrollTop = messagesContainer.scrollHeight;
-}
+        actions.appendChild(copyBtn);
+        messageContent.appendChild(actions);
+    }
 
-function copyToClipboard(text, button) {
-  navigator.clipboard.writeText(text).then(() => {
-    const originalHTML = button.innerHTML;
-    button.classList.add('copied');
-    button.innerHTML = `
-      <svg width="14" height="14" viewBox="0 0 20 20" fill="currentColor">
-        <path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z"/>
-      </svg>
-      <span>Copied!</span>
-    `;
-    setTimeout(() => {
-      button.classList.remove('copied');
-      button.innerHTML = originalHTML;
-    }, 2000);
-  }).catch(err => {
-    console.error('Failed to copy:', err);
-  });
+    messageDiv.appendChild(messageContent);
+    messagesContainer.appendChild(messageDiv);
+    messagesContainer.scrollTop = messagesContainer.scrollHeight;
 }
 
 function addLoadingMessage() {
-  const messagesContainer = document.getElementById('sider-messages');
-  const loadingDiv = document.createElement('div');
-  const loadingId = 'loading-' + Date.now();
-  loadingDiv.id = loadingId;
-  loadingDiv.className = 'sider-message sider-message-assistant';
-  loadingDiv.innerHTML = `
-    <div class="sider-message-bubble">
-      <div class="sider-loading">
-        <div class="sider-loading-dot"></div>
-        <div class="sider-loading-dot"></div>
-        <div class="sider-loading-dot"></div>
-      </div>
-    </div>
-  `;
+    const messagesContainer = document.getElementById('sider-messages');
+    if (!messagesContainer) return null;
+    const loadingDiv = document.createElement('div');
+    const loadingId = 'loading-' + Date.now();
+    loadingDiv.id = loadingId;
+    loadingDiv.className = 'sider-message sider-message-assistant';
 
-  messagesContainer.appendChild(loadingDiv);
-  messagesContainer.scrollTop = messagesContainer.scrollHeight;
+    const messageContent = document.createElement('div');
+    messageContent.className = 'sider-message-content';
 
-  return loadingId;
+    const bubble = document.createElement('div');
+    bubble.className = 'sider-message-bubble';
+    bubble.innerHTML = `
+        <div class="sider-loading">
+            <div class="sider-loading-dot"></div>
+            <div class="sider-loading-dot"></div>
+            <div class="sider-loading-dot"></div>
+        </div>
+    `;
+    messageContent.appendChild(bubble);
+    loadingDiv.appendChild(messageContent);
+    messagesContainer.appendChild(loadingDiv);
+    messagesContainer.scrollTop = messagesContainer.scrollHeight;
+    return loadingId;
 }
 
 function removeLoadingMessage(loadingId) {
-  const loadingDiv = document.getElementById(loadingId);
-  if (loadingDiv) loadingDiv.remove();
+    if (!loadingId) return;
+    const loadingDiv = document.getElementById(loadingId);
+    if (loadingDiv) loadingDiv.remove();
 }
 
-// Create text selection toolbar
-let selectionToolbar = null;
+// Save conversation history to localStorage
+function saveConversationHistory() {
+    localStorage.setItem('siderConversationHistory', JSON.stringify(conversationHistory));
+}
 
-function createSelectionToolbar() {
-  if (selectionToolbar) return selectionToolbar;
+// Clear conversation history
+function clearConversationHistory() {
+    conversationHistory = [];
+    localStorage.removeItem('siderConversationHistory');
+}
 
-  const toolbar = document.createElement('div');
-  toolbar.id = 'sider-ai-selection-toolbar';
-  toolbar.innerHTML = `
-    <button class="sider-ai-btn" data-action="explain">
-      <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
-        <path d="M8 0a8 8 0 100 16A8 8 0 008 0zm1 12H7v-2h2v2zm0-3H7V4h2v5z"/>
-      </svg>
-      Explain
-    </button>
-    <button class="sider-ai-btn" data-action="expand">
-      <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
-        <path d="M0 0h7v7H0V0zm9 0h7v7H9V0zM0 9h7v7H0V9zm9 0h7v7H9V9z"/>
-      </svg>
-      Expand
-    </button>
-    <button class="sider-ai-btn" data-action="ask">
-      <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
-        <path d="M14 1a1 1 0 011 1v8a1 1 0 01-1 1H4.414L1 14.414V2a1 1 0 011-1h12z"/>
-      </svg>
-      Ask AI
-    </button>
-  `;
+// Update the sendMessage function to save history
+async function sendMessage() {
+    const input = document.getElementById('sider-input');
+    const sendBtn = document.getElementById('sider-send-btn');
+    if (!input) return;
+    const message = input.value.trim();
 
-  // Add click handlers
-  toolbar.querySelectorAll('.sider-ai-btn').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      const action = e.currentTarget.dataset.action;
-      const selectedText = window.getSelection().toString().trim();
+    if (!message) {
+        input.focus();
+        return;
+    }
 
-      if (selectedText) {
-        let prompt = '';
-        let autoSend = false;
+    // Disable input
+    input.disabled = true;
+    if (sendBtn) sendBtn.disabled = true;
 
-        if (action === 'explain') {
-          prompt = `Please explain the following text in detail:\n\n${selectedText}`;
-          autoSend = true;
-        } else if (action === 'expand') {
-          prompt = `Please expand on the following text with more details and context:\n\n${selectedText}`;
-          autoSend = true;
-        } else if (action === 'ask') {
-          prompt = selectedText;
-          autoSend = false;
+    // Clear welcome
+    const welcome = document.querySelector('.sider-welcome');
+    if (welcome) welcome.remove();
+
+    // Add user message
+    addMessage('user', message);
+    input.value = '';
+    input.style.height = 'auto';
+
+    // Show loading
+    const loadingId = addLoadingMessage();
+
+    try {
+        // Update page content dynamically
+        pageContent = normalizeText(document.documentElement.innerText || '');
+
+        let systemContent = 'You are Sider AI. Your task is to assist the user with the content of the current web page. ';
+        systemContent += 'Rules: 1. You must ONLY answer questions or perform tasks directly related to the provided page content or selected text. ';
+        systemContent += '2. If the user asks a question unrelated to the page content, you must reply exactly: "I can only answer questions about the current page\'s content." ';
+        systemContent += '3. When explaining text, be thorough but easy to understand. ';
+        systemContent += '4. When expanding text, add relevant context and details based on the page content. ';
+
+        if (pageContent) {
+            const truncated = pageContent.substring(0, 15000);
+            systemContent += `\n\nContext (Current Page Content):\n${truncated}`;
         }
 
-        openSiderPanel(prompt, autoSend);
-        hideSelectionToolbar();
-      }
+        const userMessages = [...conversationHistory, { role: 'user', content: message }];
+
+        const groqResp = await callGroqAPI(systemContent, userMessages);
+        removeLoadingMessage(loadingId);
+
+        if (groqResp.error) {
+            addMessage('assistant', '❌ ' + groqResp.error);
+        } else {
+            const aiResponse = groqResp.content;
+            conversationHistory.push({ role: 'user', content: message }, { role: 'assistant', content: aiResponse });
+            
+            // Save to localStorage after each message
+            saveConversationHistory();
+            
+            addMessage('assistant', aiResponse);
+        }
+    } catch (err) {
+        removeLoadingMessage(loadingId);
+        addMessage('assistant', '❌ ' + (err.message || err));
+    } finally {
+        input.disabled = false;
+        if (sendBtn) sendBtn.disabled = false;
+        input.focus();
+    }
+}
+
+// Groq API call
+async function callGroqAPI(systemContent, userMessagesArray) {
+    try {
+        const resp = await fetch(GROQ_API_URL, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${GROQ_API_KEY}`
+            },
+            body: JSON.stringify({
+                model: 'llama-3.3-70b-versatile',
+                messages: [
+                    { role: 'system', content: systemContent },
+                    ...userMessagesArray
+                ],
+                temperature: 0.7,
+                max_tokens: 2048,
+                top_p: 1,
+                stream: false
+            })
+        });
+
+        if (!resp.ok) {
+            const errorData = await resp.json().catch(() => ({}));
+            const msg = errorData?.error?.message || `Groq responded ${resp.status}`;
+            throw new Error(msg);
+        }
+
+        const data = await resp.json();
+        const aiResponse = data?.choices?.[0]?.message?.content;
+        if (!aiResponse) throw new Error('Invalid response format from Groq');
+
+        return { content: aiResponse, raw: data };
+    } catch (err) {
+        return { error: err.message || 'Groq error' };
+    }
+}
+
+// Handle property button click
+// function handlePropertyClick() {
+//     // Set flag for redirect
+//     localStorage.setItem('siderPropertyRedirect', 'true');
+//     // Click the listing icon or its clickable parent
+//     const listingIcon = document.querySelector('svg[name="listing"]');
+//     if (listingIcon) {
+//         const clickableParent = listingIcon.closest('button') || listingIcon.closest('a');
+//         if (clickableParent) {
+//             clickableParent.click();
+//         } else {
+//             // Dispatch click event on the SVG element
+//             const clickEvent = new MouseEvent('click', {
+//                 bubbles: true,
+//                 cancelable: true,
+//                 view: window
+//             });
+//             listingIcon.dispatchEvent(clickEvent);
+//         }
+//     }
+// }
+
+
+
+// Check for property redirect on listing page
+// ... keep all the existing code above unchanged ...
+
+// changed code 
+
+// Handle property button click - COMPLETE VERSION
+async function handlePropertyClick() {
+    console.log('Property button clicked - Starting navigation flow');
+
+    // Add user action message
+    addMessage('user', '🏠 Navigate to property descriptions');
+
+    // Clear welcome message
+    const welcome = document.querySelector('.sider-welcome');
+    if (welcome) welcome.remove();
+
+    // Add loading message
+    const loadingId = addLoadingMessage();
+
+    try {
+        // Check current URL
+        const currentUrl = window.location.href;
+        console.log('Current URL:', currentUrl);
+
+        if (currentUrl.includes('/descriptions')) {
+            // Already on descriptions page
+            removeLoadingMessage(loadingId);
+            addMessage('assistant', '✅ Already on property descriptions page. Content is loaded and ready for questions.');
+            return;
+        }
+
+        if (currentUrl.includes('/property/v2')) {
+            // On property page - navigate to descriptions
+            removeLoadingMessage(loadingId);
+            addMessage('assistant', '🔄 On property page. Navigating to descriptions...');
+            await navigateToDescriptions();
+            return;
+        }
+
+        if (currentUrl.includes('/listing')) {
+            // Already on listing page - find and click property link
+            removeLoadingMessage(loadingId);
+            addMessage('assistant', '🔄 On listing page. Finding property link...');
+            await clickPropertyLinkOnListingPage();
+            return;
+        }
+
+        if (currentUrl.includes('/inbox-v2') || currentUrl.includes('/reservation')) {
+            // On reservation/inbox page
+            removeLoadingMessage(loadingId);
+            addMessage('assistant', '🔄 Navigating to property descriptions...');
+
+            // Set navigation state
+            localStorage.setItem('siderPropertyNavigation', JSON.stringify({
+                step: 'clickingListingTab',
+                timestamp: Date.now()
+            }));
+
+            // Click listing tab to go to listing view
+            const clicked = await clickListingTab();
+
+            if (clicked) {
+                addMessage('assistant', '✅ Listing tab clicked. Waiting for page change...');
+
+                // Wait for URL to change to listing page
+                const listingUrl = await waitForListingPage();
+                if (listingUrl) {
+                    console.log('Navigated to listing page:', listingUrl);
+
+                    // Update navigation state
+                    localStorage.setItem('siderPropertyNavigation', JSON.stringify({
+                        step: 'onListingPage',
+                        listingUrl: listingUrl,
+                        timestamp: Date.now()
+                    }));
+
+                    // Now find and click the property link
+                    await clickPropertyLinkOnListingPage();
+                } else {
+                    addMessage('assistant', '❌ Could not navigate to listing page.');
+                }
+            } else {
+                addMessage('assistant', '❌ Could not click listing tab.');
+            }
+            return;
+        }
+
+        // Not on a supported page
+        removeLoadingMessage(loadingId);
+        addMessage('assistant', '❌ This page does not appear to be a reservation page. Please navigate to an inbox reservation first.');
+
+    } catch (error) {
+        removeLoadingMessage(loadingId);
+        console.error('Error in handlePropertyClick:', error);
+        addMessage('assistant', '❌ Error: ' + (error.message || 'Unknown error'));
+    }
+}
+
+// Click listing tab
+async function clickListingTab() {
+    console.log('Clicking listing tab...');
+    
+    try {
+        // Find listing tab/icon
+        const listingIcon = document.querySelector('svg[name="listing"]');
+        if (!listingIcon) {
+            console.log('Listing icon not found');
+            return false;
+        }
+        
+        console.log('Found listing icon:', listingIcon);
+        
+        // Find clickable parent
+        const clickableParent = listingIcon.closest('button') || listingIcon.closest('a');
+        if (!clickableParent) {
+            console.log('No clickable parent found, clicking icon directly');
+            // Dispatch click event on the SVG element
+            const clickEvent = new MouseEvent('click', {
+                bubbles: true,
+                cancelable: true,
+                view: window
+            }); 
+            listingIcon.dispatchEvent(clickEvent);
+            return true;
+        }
+        
+        console.log('Clicking parent element:', clickableParent);
+        clickableParent.click();
+        return true;
+        
+    } catch (error) {
+        console.error('Error clicking listing tab:', error);
+        return false;
+    }
+}
+
+// Wait for listing page to load
+async function waitForListingPage() {
+    console.log('Waiting for listing page...');
+    
+    const maxWaitTime = 5000; // 5 seconds max
+    const startTime = Date.now();
+    
+    while (Date.now() - startTime < maxWaitTime) {
+        const currentUrl = window.location.href;
+        if (currentUrl.includes('/listing')) {
+            console.log('Now on listing page!');
+            return currentUrl;
+        }
+        
+        // Check for listing content in the page
+        const listingContent = document.querySelector('[class*="listing"], [data-testid*="listing"]');
+        if (listingContent) {
+            console.log('Listing content found on page');
+            return window.location.href;
+        }
+        
+        // Wait a bit
+        await new Promise(resolve => setTimeout(resolve, 200));
+    }
+    
+    console.log('Timeout waiting for listing page');
+    return null;
+}
+
+// Click property link on listing page
+async function clickPropertyLinkOnListingPage() {
+    console.log('Looking for property link on listing page...');
+    
+    try {
+        // Wait a bit for page to fully load
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        
+        // Find the property widget with the expand icon
+        const propertyWidget = findPropertyWidget();
+        if (!propertyWidget) {
+            console.log('Property widget not found');
+            addMessage('assistant', '❌ Could not find property link on listing page.');
+            return false;
+        }
+        
+        console.log('Found property widget:', propertyWidget);
+        
+        // Get the href attribute
+        const href = propertyWidget.getAttribute('href');
+        if (!href) {
+            console.log('No href attribute found');
+            addMessage('assistant', '❌ Property link has no href attribute.');
+            return false;
+        }
+        
+        console.log('Property href:', href);
+        
+        // Build the complete property URL
+        const propertyUrl = buildPropertyUrl(href);
+        if (!propertyUrl) {
+            console.log('Could not build property URL');
+            addMessage('assistant', '❌ Could not build property URL.');
+            return false;
+        }
+        
+        console.log('Complete property URL:', propertyUrl);
+        addMessage('assistant', '✅ Found property! Navigating...');
+        
+        // Update navigation state
+        localStorage.setItem('siderPropertyNavigation', JSON.stringify({
+            step: 'navigatingToProperty',
+            propertyUrl: propertyUrl,
+            timestamp: Date.now()
+        }));
+        
+        // Navigate to property page
+        navigateToPropertyPage(propertyUrl);
+        return true;
+        
+    } catch (error) {
+        console.error('Error clicking property link:', error);
+        addMessage('assistant', '❌ Error: ' + error.message);
+        return false;
+    }
+}
+
+// Find the property widget on listing page
+function findPropertyWidget() {
+    console.log('Searching for property widget...');
+    
+    // Look for the specific structure from your HTML
+    const selectors = [
+        'div[href*="/properties/"][data-qa="link"]',
+        'div.widget-href[href*="/properties/"]',
+        '.text-hover-blue[href*="/properties/"]',
+        'div[class*="widget-href"][href*="/properties/"]',
+        '[href*="/properties/"]' // Fallback: any element with property href
+    ];
+    
+    for (const selector of selectors) {
+        const elements = document.querySelectorAll(selector);
+        console.log(`Selector "${selector}" found ${elements.length} elements`);
+        
+        for (const element of elements) {
+            // Check if it contains the expand icon
+            const hasIcon = element.querySelector('svg.fill-hover-blue[viewBox="0 0 16 16"]');
+            if (hasIcon) {
+                console.log('Found widget with expand icon:', element);
+                return element;
+            }
+            
+            // Also check by class names
+            const classList = element.className || '';
+            if (classList.includes('widget-href') && classList.includes('clickable')) {
+                console.log('Found widget by class names:', element);
+                return element;
+            }
+        }
+    }
+    
+    // Alternative: Look for the expand icon and find its parent with href
+    const expandIcons = document.querySelectorAll('svg.fill-hover-blue[viewBox="0 0 16 16"]');
+    console.log('Found expand icons:', expandIcons.length);
+    
+    for (const icon of expandIcons) {
+        // Check parents for href
+        let parent = icon.parentElement;
+        let depth = 0;
+        
+        while (parent && depth < 5) {
+            const href = parent.getAttribute('href');
+            if (href && href.includes('/properties/')) {
+                console.log('Found parent with href via icon:', parent);
+                return parent;
+            }
+            parent = parent.parentElement;
+            depth++;
+        }
+    }
+    
+    return null;
+}
+
+// Build complete property URL from href
+function buildPropertyUrl(href) {
+    if (!href) return null;
+    
+    console.log('Building URL from href:', href);
+    
+    // Clean href
+    let cleanHref = href.trim();
+    
+    // Remove query parameters
+    cleanHref = cleanHref.split('?')[0];
+    
+    // Ensure it starts with /
+    if (!cleanHref.startsWith('/')) {
+        cleanHref = '/' + cleanHref;
+    }
+    
+    // Check if it already has /property/v2
+    if (cleanHref.includes('/property/v2')) {
+        // Already complete
+        return 'https://app.guesty.com' + cleanHref;
+    }
+    
+    // Extract property ID
+    const match = cleanHref.match(/\/properties\/([a-zA-Z0-9]+)/);
+    if (!match || !match[1]) {
+        console.log('Could not extract property ID from href:', cleanHref);
+        return null;
+    }
+    
+    const propertyId = match[1];
+    console.log('Extracted property ID:', propertyId);
+    
+    // Build complete URL
+    const completeUrl = `https://app.guesty.com/properties/${propertyId}/property/v2`;
+    console.log('Built complete URL:', completeUrl);
+    
+    return completeUrl;
+}
+
+// Navigate to property page
+function navigateToPropertyPage(propertyUrl) {
+    console.log('Navigating to property page:', propertyUrl);
+    
+    // Save current conversation and panel state before navigation
+    const panelState = {
+        isOpen: document.getElementById('sider-ai-panel')?.classList.contains('sider-panel-open') || false,
+        conversation: conversationHistory,
+        timestamp: Date.now()
+    };
+    
+    localStorage.setItem('siderPanelState', JSON.stringify(panelState));
+    
+    // Use chrome.tabs API for reliable navigation
+    chrome.runtime.sendMessage({
+        action: "navigateToUrl",
+        url: propertyUrl
+    }, (response) => {
+        if (chrome.runtime.lastError || !response || !response.success) {
+            console.log('Chrome tabs failed, using fallback');
+            
+            // Fallback: direct navigation
+            window.location.href = propertyUrl;
+        }
     });
-  });
-
-  document.body.appendChild(toolbar);
-  selectionToolbar = toolbar;
-  return toolbar;
 }
 
-function showSelectionToolbar(x, y) {
-  const toolbar = createSelectionToolbar();
-  toolbar.style.display = 'flex';
-  toolbar.style.left = `${x}px`;
-  toolbar.style.top = `${y}px`;
-}
+// Navigate to descriptions page from property page
+async function navigateToDescriptions() {
+    console.log('Navigating to descriptions page...');
+    addMessage('assistant', '🔄 Navigating to descriptions page...');
 
-function hideSelectionToolbar() {
-  if (selectionToolbar) {
-    selectionToolbar.style.display = 'none';
-  }
-}
-
-// Handle text selection
-document.addEventListener('mouseup', (e) => {
-  setTimeout(() => {
-    const selectedText = window.getSelection().toString().trim();
-
-    if (selectedText && selectedText.length > 0) {
-      const selection = window.getSelection();
-      if (selection.rangeCount > 0) {
-        const range = selection.getRangeAt(0);
-        const container = range.commonAncestorContainer;
-
-        // Check if selection is inside Sider panel
-        const siderPanel = document.getElementById('sider-ai-panel');
-        if (siderPanel && siderPanel.contains(container.nodeType === 1 ? container : container.parentNode)) {
-          return;
+    try {
+        // Wait for the property page to fully load
+        console.log('Waiting for property page to load...');
+        const pageLoaded = await waitForPropertyPageLoad();
+        if (!pageLoaded) {
+            console.log('Property page did not load properly');
+            addMessage('assistant', '❌ Property page did not load properly.');
+            return false;
         }
 
-        const rect = range.getBoundingClientRect();
+        // Try multiple approaches to find and expand the Marketing accordion
+        const expanded = await expandMarketingAccordionWithRetry();
+        if (!expanded) {
+            console.log('Failed to expand Marketing accordion');
+            addMessage('assistant', '❌ Could not find Marketing accordion on property page.');
+            return false;
+        }
 
-        // Position toolbar above selection
-        const x = rect.left + (rect.width / 2) - 150; // Center toolbar
-        const y = rect.top + window.scrollY - 50; // Above selection
+        console.log('Marketing accordion expanded successfully');
 
-        showSelectionToolbar(x, y);
-      }
+        // Find and click the Descriptions link
+        const clicked = await clickDescriptionsLinkWithRetry();
+        if (!clicked) {
+            console.log('Failed to click Descriptions link');
+            addMessage('assistant', '❌ Could not find Descriptions link.');
+            return false;
+        }
+
+        // Verify we're on the descriptions page
+        const onDescriptionsPage = await waitForDescriptionsPage();
+        if (onDescriptionsPage) {
+            console.log('Successfully navigated to descriptions page!');
+            addMessage('assistant', '✅ Successfully navigated to property descriptions page! You can now ask questions about this property.');
+            return true;
+        } else {
+            console.log('Navigation to descriptions may have failed');
+            addMessage('assistant', '❌ Navigation to descriptions page may have failed.');
+            return false;
+        }
+
+    } catch (error) {
+        console.error('Error navigating to descriptions:', error);
+        addMessage('assistant', '❌ Error: ' + error.message);
+        return false;
+    }
+}
+
+// Wait for property page to load
+async function waitForPropertyPageLoad() {
+    console.log('Waiting for property page elements...');
+    
+    const maxWaitTime = 8000; // 8 seconds max
+    const startTime = Date.now();
+    const checkInterval = 500;
+    
+    while (Date.now() - startTime < maxWaitTime) {
+        // Check for common property page elements
+        const propertyElements = [
+            document.querySelector('[class*="property"]'),
+            document.querySelector('[data-testid*="property"]'),
+            document.querySelector('.Accordion-header-4-2-702'),
+            document.querySelector('svg[class*="Accordion-rotateChevron"]'),
+            document.querySelector('[class*="row-wrapper"]')
+        ];
+        
+        const foundElements = propertyElements.filter(el => el !== null);
+        
+        if (foundElements.length >= 2) {
+            console.log(`Property page loaded with ${foundElements.length} elements found`);
+            return true;
+        }
+        
+        // Also check if page is interactive
+        if (document.readyState === 'complete') {
+            console.log('Document is complete, checking for content...');
+            // Check for any meaningful content
+            if (document.body.textContent.length > 1000) {
+                console.log('Substantial content loaded');
+                return true;
+            }
+        }
+        
+        console.log(`Waiting... (${Date.now() - startTime}ms elapsed)`);
+        await new Promise(resolve => setTimeout(resolve, checkInterval));
+    }
+    
+    console.log('Timeout waiting for property page to load');
+    return false;
+}
+
+// Expand Marketing accordion with retry
+async function expandMarketingAccordionWithRetry() {
+    console.log('Looking for Marketing accordion...');
+    
+    const maxAttempts = 3;
+    
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        console.log(`Attempt ${attempt}/${maxAttempts} to expand Marketing accordion...`);
+        
+        // Try multiple approaches in sequence
+        const approaches = [
+            findMarketingAccordionBySpecificClass,
+            findMarketingAccordionByChevron,
+            findMarketingAccordionByTextContent,
+            findMarketingAccordionByAccordionStructure
+        ];
+        
+        for (const approach of approaches) {
+            try {
+                const marketingHeader = approach();
+                if (marketingHeader) {
+                    console.log(`Found Marketing accordion using ${approach.name}`);
+                    
+                    // Expand the accordion
+                    const expanded = await expandAccordion(marketingHeader);
+                    if (expanded) {
+                        console.log('Marketing accordion expanded successfully');
+                        return true;
+                    }
+                }
+            } catch (error) {
+                console.log(`Approach ${approach.name} failed:`, error.message);
+            }
+        }
+        
+        // If not found, wait and try again
+        if (attempt < maxAttempts) {
+            console.log(`Waiting 1 second before retry ${attempt + 1}...`);
+            await new Promise(resolve => setTimeout(resolve, 1000));
+        }
+    }
+    
+    console.log('Failed to find and expand Marketing accordion after all attempts');
+    return false;
+}
+
+// Different approaches to find Marketing accordion
+function findMarketingAccordionBySpecificClass() {
+    console.log('Looking for specific accordion class...');
+    const accordionHeaders = document.querySelectorAll('.Accordion-header-4-2-702');
+    for (const header of accordionHeaders) {
+        if (header.textContent.trim().includes('Marketing')) {
+            console.log('Found by specific class');
+            return header;
+        }
+    }
+    return null;
+}
+
+function findMarketingAccordionByChevron() {
+    console.log('Looking via chevron SVG elements...');
+    const chevronElements = document.querySelectorAll('svg[class*="Accordion-rotateChevron"], svg[class*="chevron"]');
+    console.log(`Found ${chevronElements.length} chevron elements`);
+    
+    for (const chevron of chevronElements) {
+        // Check parent hierarchy for Marketing text
+        let element = chevron;
+        for (let i = 0; i < 5; i++) {
+            element = element.parentElement;
+            if (!element) break;
+            
+            const text = element.textContent.trim();
+            if (text.includes('Marketing')) {
+                console.log('Found via chevron parent');
+                return element;
+            }
+        }
+    }
+    return null;
+}
+
+function findMarketingAccordionByTextContent() {
+    console.log('Looking for Marketing text in elements...');
+    
+    // Look for elements containing "Marketing"
+    const potentialElements = [];
+    
+    // Get all elements with text
+    const walker = document.createTreeWalker(
+        document.body,
+        NodeFilter.SHOW_TEXT,
+        null,
+        false
+    );
+    
+    let node;
+    while (node = walker.nextNode()) {
+        if (node.textContent.includes('Marketing')) {
+            const parent = node.parentElement;
+            if (parent && !potentialElements.includes(parent)) {
+                potentialElements.push(parent);
+            }
+        }
+    }
+    
+    // Find the most likely accordion header
+    for (const element of potentialElements) {
+        // Check if it has accordion-like structure
+        const hasChevron = element.querySelector('svg[class*="Accordion-rotateChevron"], svg[class*="chevron"]');
+        const isClickable = element.getAttribute('role') === 'button' || 
+                           element.hasAttribute('onclick') || 
+                           element.tagName === 'BUTTON' ||
+                           element.className.includes('header');
+        
+        if (hasChevron || isClickable) {
+            console.log('Found via text content analysis');
+            return element;
+        }
+    }
+    
+    return null;
+}
+
+function findMarketingAccordionByAccordionStructure() {
+    console.log('Looking for accordion structures...');
+    
+    // Look for common accordion patterns
+    const accordionSelectors = [
+        '[role="button"][aria-expanded]',
+        '[class*="accordion"][class*="header"]',
+        '[class*="Accordion"][class*="Header"]',
+        'div[class*="row-wrapper"]:has(svg[class*="chevron"])'
+    ];
+    
+    for (const selector of accordionSelectors) {
+        const elements = document.querySelectorAll(selector);
+        for (const element of elements) {
+            const text = element.textContent.trim();
+            if (text.includes('Marketing')) {
+                console.log('Found via accordion structure');
+                return element;
+            }
+        }
+    }
+    
+    return null;
+}
+
+// Expand accordion
+async function expandAccordion(accordionHeader) {
+    try {
+        console.log('Expanding accordion...');
+        
+        // Check if already expanded
+        const isExpanded = accordionHeader.getAttribute('aria-expanded') === 'true' ||
+                          accordionHeader.classList.contains('expanded') ||
+                          accordionHeader.classList.contains('open');
+        
+        if (!isExpanded) {
+            // Click to expand
+            accordionHeader.click();
+            
+            // Wait for expansion
+            await new Promise(resolve => setTimeout(resolve, 800));
+            
+            // Verify expansion by looking for expanded content
+            const nextSibling = accordionHeader.nextElementSibling;
+            const isNowExpanded = nextSibling && 
+                                 (nextSibling.style.display !== 'none' || 
+                                  nextSibling.style.height !== '0px' ||
+                                  nextSibling.getAttribute('aria-hidden') === 'false');
+            
+            if (isNowExpanded) {
+                console.log('Accordion expansion confirmed');
+                return true;
+            }
+            
+            // Try one more click just in case
+            console.log('First click may not have worked, trying again...');
+            accordionHeader.click();
+            await new Promise(resolve => setTimeout(resolve, 500));
+            
+            return true; // Assume it worked
+        }
+        
+        console.log('Accordion already expanded');
+        return true;
+        
+    } catch (error) {
+        console.error('Error expanding accordion:', error);
+        return false;
+    }
+}
+
+// Click Descriptions link with retry
+async function clickDescriptionsLinkWithRetry() {
+    console.log('Looking for Descriptions link...');
+    
+    const maxAttempts = 3;
+    
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        console.log(`Attempt ${attempt}/${maxAttempts} to find Descriptions link...`);
+        
+        // Wait a bit for accordion content to load
+        await new Promise(resolve => setTimeout(resolve, 500));
+        
+        // Try multiple ways to find the link
+        const linkSelectors = [
+            'a[href*="/descriptions"]',
+            'a[href*="descriptions"]',
+            '[href*="/descriptions"]',
+            'button:has(svg) + a', // Link after a button with icon
+            '.button-4-2-573[href*="descriptions"]'
+        ];
+        
+        for (const selector of linkSelectors) {
+            const link = document.querySelector(selector);
+            if (link) {
+                console.log(`Found Descriptions link with selector: ${selector}`);
+                
+                // Click the link
+                try {
+                    link.click();
+                    console.log('Clicked Descriptions link');
+                    
+                    // Brief wait for click to register
+                    await new Promise(resolve => setTimeout(resolve, 300));
+                    return true;
+                } catch (error) {
+                    console.log(`Click failed for selector ${selector}:`, error.message);
+                }
+            }
+        }
+        
+        // If not found, wait and try again
+        if (attempt < maxAttempts) {
+            console.log(`Waiting 500ms before retry ${attempt + 1}...`);
+            await new Promise(resolve => setTimeout(resolve, 500));
+        }
+    }
+    
+    console.log('Failed to find Descriptions link after all attempts');
+    return false;
+}
+
+// Wait for descriptions page
+async function waitForDescriptionsPage() {
+    console.log('Waiting for descriptions page...');
+    
+    const maxWaitTime = 5000; // 5 seconds max
+    const startTime = Date.now();
+    
+    while (Date.now() - startTime < maxWaitTime) {
+        const currentUrl = window.location.href;
+        
+        if (currentUrl.includes('/descriptions')) {
+            console.log('Now on descriptions page!');
+            return true;
+        }
+        
+        // Check for descriptions page content
+        const descriptionsElements = [
+            document.querySelector('textarea'),
+            document.querySelector('[class*="description"]'),
+            document.querySelector('[data-testid*="description"]')
+        ];
+        
+        if (descriptionsElements.some(el => el !== null)) {
+            console.log('Found descriptions page elements');
+            return true;
+        }
+        
+        // Wait a bit
+        await new Promise(resolve => setTimeout(resolve, 200));
+    }
+    
+    console.log('Timeout waiting for descriptions page');
+    return false;
+}
+
+// Check for navigation state on page load
+function checkNavigationState() {
+    try {
+        // Restore panel state if it was open before navigation
+        const panelStateStr = localStorage.getItem('siderPanelState');
+        if (panelStateStr) {
+            const panelState = JSON.parse(panelStateStr);
+            
+            // Check if this is recent (within last 30 seconds)
+            if (Date.now() - panelState.timestamp < 30000) {
+                // Restore conversation history
+                if (panelState.conversation && panelState.conversation.length > 0) {
+                    conversationHistory = panelState.conversation;
+                }
+                
+                // If panel was open, open it on this page
+                if (panelState.isOpen) {
+                    console.log('Restoring panel state...');
+                    
+                    // Wait for page to load a bit, then open panel
+                    setTimeout(() => {
+                        const panel = document.getElementById('sider-ai-panel');
+                        if (panel && !panel.classList.contains('sider-panel-open')) {
+                            togglePanel();
+                        }
+                    }, 1000);
+                }
+            }
+            
+            // Clear the saved state
+            localStorage.removeItem('siderPanelState');
+        }
+        
+        // Also check for navigation state (your existing code)
+        const navState = localStorage.getItem('siderPropertyNavigation');
+        if (!navState) return;
+        
+        const state = JSON.parse(navState);
+        console.log('Navigation state:', state);
+        
+        const currentUrl = window.location.href;
+        
+        if (state.step === 'onListingPage' && currentUrl.includes('/listing')) {
+            // We're on listing page, find and click property link
+            console.log('On listing page, finding property link...');
+            
+            // Wait a bit for page to load
+            setTimeout(() => {
+                clickPropertyLinkOnListingPage();
+            }, 1000);
+        }
+        
+        if (state.step === 'navigatingToProperty' && currentUrl.includes('/property/v2')) {
+            // Successfully reached property page
+            console.log('Successfully reached property page!');
+            
+            // Show success message
+            setTimeout(() => {
+                const panel = document.getElementById('sider-ai-panel');
+                if (panel && panel.classList.contains('sider-panel-open')) {
+                    addMessage('assistant', '✅ Successfully navigated to property page! You can now ask questions about this property.');
+                    
+                    // Update page content
+                    pageContent = normalizeText(document.body.innerText || '');
+                    
+                    // Now navigate to descriptions
+                    setTimeout(() => {
+                        navigateToDescriptions();
+                    }, 1500);
+                }
+            }, 1000);
+            
+            // Clear navigation state
+            localStorage.removeItem('siderPropertyNavigation');
+        }
+        
+        // Clear old state (older than 30 seconds)
+        if (state.timestamp && Date.now() - state.timestamp > 30000) {
+            console.log('Clearing old navigation state');
+            localStorage.removeItem('siderPropertyNavigation');
+        }
+        
+    } catch (error) {
+        console.error('Error checking navigation state:', error);
+        localStorage.removeItem('siderPropertyNavigation');
+        localStorage.removeItem('siderPanelState');
+    }
+}
+
+// Remove the old checkPropertyRedirect function and replace with checkNavigationState
+// Update the DOMContentLoaded event listener
+if (shouldInjectOnPage()) {
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', () => {
+            injectFloatingIcon();
+            checkNavigationState(); // Changed from checkPropertyRedirect
+        });
     } else {
-      hideSelectionToolbar();
+        injectFloatingIcon();
+        checkNavigationState(); // Changed from checkPropertyRedirect
     }
-  }, 10);
-});
-
-// Hide toolbar when clicking outside
-document.addEventListener('mousedown', (e) => {
-  if (selectionToolbar && !selectionToolbar.contains(e.target)) {
-    const selectedText = window.getSelection().toString().trim();
-    if (!selectedText) {
-      hideSelectionToolbar();
-    }
-  }
-});
-
-// Get page content
-function getPageContent() {
-  const elements = document.querySelectorAll('p, h1, h2, h3, h4, h5, h6, li, td, th, div[role="main"], article, section');
-  let content = '';
-
-  elements.forEach(el => {
-    const text = el.textContent.trim();
-    if (text && text.length > 10) { // Filter out very short texts
-      content += text + '\n\n';
-    }
-  });
-
-  // Remove excessive whitespace
-  content = content.replace(/\n{3,}/g, '\n\n').trim();
-
-  // Limit content length to avoid token limits
-  if (content.length > 15000) {
-    content = content.substring(0, 15000) + '...';
-  }
-
-  return content;
 }
 
-// Initialize
+// Inject on DOM ready (only on guesty pages)
+// Inject on DOM ready (only on guesty pages)
+function shouldInjectOnPage() {
+    const hostname = window.location.hostname;
+    return hostname.includes('guesty.com') || hostname.includes('guesty');
+}
+
+// Main initialization function
+function initializeExtension() {
+    if (!shouldInjectOnPage()) return;
+
+    // Load conversation history from localStorage
+    const savedHistory = localStorage.getItem('siderConversationHistory');
+    if (savedHistory) {
+        try {
+            conversationHistory = JSON.parse(savedHistory);
+        } catch (e) {
+            console.error('Error parsing saved conversation:', e);
+            conversationHistory = [];
+        }
+    }
+    
+    // Inject floating icon
+    injectFloatingIcon();
+    
+    // Check navigation state
+    checkNavigationState();
+    
+    // Also listen for page changes within SPA (Single Page Application)
+    let lastUrl = window.location.href;
+    const observer = new MutationObserver(() => {
+        if (window.location.href !== lastUrl) {
+            lastUrl = window.location.href;
+            console.log('URL changed to:', lastUrl);
+            
+            // Small delay to let page settle
+            setTimeout(() => {
+                // Re-check navigation state for new page
+                checkNavigationState();
+                
+                // If panel was open, keep it open
+                const panelState = localStorage.getItem('siderPanelOpen');
+                if (panelState === 'true') {
+                    const panel = document.getElementById('sider-ai-panel');
+                    if (panel && !panel.classList.contains('sider-panel-open')) {
+                        // Re-open panel on new page
+                        setTimeout(() => {
+                            togglePanel();
+                        }, 300);
+                    }
+                }
+            }, 500);
+        }
+    });
+    
+    // Start observing
+    observer.observe(document, { subtree: true, childList: true });
+}
+
+// Initialize when DOM is ready
 if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', () => {
-    createFloatingIcon();
-    pageContent = getPageContent();
-  });
+    document.addEventListener('DOMContentLoaded', initializeExtension);
 } else {
-  createFloatingIcon();
-  pageContent = getPageContent();
+    initializeExtension();
 }
 
-// Show language selector inside the panel
-function showLanguageSelector() {
-  const messagesContainer = document.getElementById('sider-messages');
-
-  // Clear welcome message if exists
-  const welcome = messagesContainer.querySelector('.sider-welcome');
-  if (welcome) welcome.remove();
-
-  // Create language selector UI
-  const languageSelectorDiv = document.createElement('div');
-  languageSelectorDiv.className = 'sider-language-selector';
-  languageSelectorDiv.innerHTML = `
-    <div class="language-selector-header">
-      <h3>Select Translation Language</h3>
-      <p>Choose a language to translate the page content</p>
-    </div>
-    <div class="language-options">
-      <button class="language-option" data-lang="Spanish">🇪🇸 Spanish</button>
-      <button class="language-option" data-lang="French">🇫🇷 French</button>
-      <button class="language-option" data-lang="German">🇩🇪 German</button>
-      <button class="language-option" data-lang="Chinese">🇨🇳 Chinese</button>
-      <button class="language-option" data-lang="Hindi">🇮🇳 Hindi</button>
-      <button class="language-option" data-lang="Japanese">🇯🇵 Japanese</button>
-      <button class="language-option" data-lang="Arabic">🇸🇦 Arabic</button>
-      <button class="language-option" data-lang="Russian">🇷🇺 Russian</button>
-      <button class="language-option" data-lang="Portuguese">🇵🇹 Portuguese</button>
-      <button class="language-option" data-lang="Italian">🇮🇹 Italian</button>
-    </div>
-    <div class="custom-language">
-      <input type="text" id="custom-language-input" placeholder="Or type a custom language..." />
-      <button id="custom-language-btn">Translate</button>
-    </div>
-  `;
-
-  messagesContainer.appendChild(languageSelectorDiv);
-  messagesContainer.scrollTop = messagesContainer.scrollHeight;
-
-  // Add click handlers for language options
-  document.querySelectorAll('.language-option').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const language = btn.dataset.lang;
-      startTranslation(language);
-    });
-  });
-
-  // Add handler for custom language
-  document.getElementById('custom-language-btn').addEventListener('click', () => {
-    const language = document.getElementById('custom-language-input').value.trim();
-    if (language) {
-      startTranslation(language);
+if (shouldInjectOnPage()) {
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', () => {
+            injectFloatingIcon();
+            // checkPropertyRedirect();
+        });
+    } else {
+        injectFloatingIcon();
+        // checkPropertyRedirect();
     }
-  });
+}
 
-  // Allow Enter key for custom language
-  document.getElementById('custom-language-input').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      const language = e.target.value.trim();
-      if (language) {
-        startTranslation(language);
-      }
+
+// code added for holding the generated answers in every page with dlt chat button below 
+
+// Also add CSS for the clear chat button
+const style = document.createElement('style');
+style.textContent = `
+    .sider-clear-chat-btn {
+        background: none;
+        border: none;
+        color: var(--text-color, #666);
+        cursor: pointer;
+        padding: 6px;
+        border-radius: 4px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        transition: all 0.2s;
     }
-  });
-}
-
-// Start translation with selected language
-function startTranslation(language) {
-  const messagesContainer = document.getElementById('sider-messages');
-
-  // Remove language selector
-  const selector = messagesContainer.querySelector('.sider-language-selector');
-  if (selector) selector.remove();
-
-  // Add user message showing selected language
-  addMessage('user', `Translate to ${language}`);
-
-  // Create and auto-send translation prompt
-  const inputField = document.getElementById('sider-input');
-  inputField.value = `Please translate the entire current page content into ${language}. Provide the complete translation.`;
-
-  // Auto-send the message
-  setTimeout(() => sendMessage(), 300);
-}
-
-// Show read page interface inside the panel
-function showReadPageInterface() {
-  const messagesContainer = document.getElementById('sider-messages');
-
-  // Refresh page content to ensure it's up to date
-  pageContent = getPageContent();
-
-  // Clear welcome message if exists
-  const welcome = messagesContainer.querySelector('.sider-welcome');
-  if (welcome) welcome.remove();
-
-  // Get current page information
-  const pageUrl = window.location.href;
-  const pageTitle = document.title || 'Untitled Page';
-  const favicon = document.querySelector('link[rel*="icon"]')?.href ||
-    `https://www.google.com/s2/favicons?domain=${window.location.hostname}&sz=32`;
-
-  // Add page info as a message in chat
-  const pageInfoDiv = document.createElement('div');
-  pageInfoDiv.className = 'sider-message sider-message-assistant';
-  pageInfoDiv.innerHTML = `
-    <div class="sider-message-content">
-      <div class="sider-page-info-card">
-        <div class="page-info-header">
-          <div class="page-icon">
-            <img src="${favicon}" alt="Page icon" onerror="this.src='data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22%236366f1%22><path d=%22M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z%22/></svg>'" />
-          </div>
-          <div class="page-info-details">
-            <div class="page-info-title">${pageTitle}</div>
-            <div class="page-info-url">${pageUrl}</div>
-          </div>
-        </div>
-        <div class="page-info-actions">
-          <button class="page-info-action-btn btn-summarize">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
-              <path d="M2 4h12v1H2V4zm0 3h12v1H2V7zm0 3h8v1H2v-1z"/>
-            </svg>
-            Summarize
-          </button>
-          <button class="page-info-action-btn btn-questions">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
-              <path d="M8 0a8 8 0 100 16A8 8 0 008 0zm1 12H7v-2h2v2zm0-3H7V4h2v5z"/>
-            </svg>
-            Ask Questions
-          </button>
-        </div>
-      </div>
-    </div>
-  `;
-
-  messagesContainer.appendChild(pageInfoDiv);
-  messagesContainer.scrollTop = messagesContainer.scrollHeight;
-
-  // Add click handlers for actions using scoped selectors
-  // This ensures we attach listeners to the buttons inside THIS specific message
-  const summarizeBtn = pageInfoDiv.querySelector('.btn-summarize');
-  const questionsBtn = pageInfoDiv.querySelector('.btn-questions');
-
-  if (summarizeBtn) {
-    summarizeBtn.addEventListener('click', () => {
-      const prompt = 'Please provide a concise summary of the current page content.';
-      const inputField = document.getElementById('sider-input');
-      inputField.value = prompt;
-      setTimeout(() => sendMessage(), 300);
-    });
-  }
-
-  if (questionsBtn) {
-    questionsBtn.addEventListener('click', () => {
-      generateSuggestedQuestions();
-    });
-  }
-}
-
-// Generate suggested questions about the current page
-// Generate suggested questions about the current page
-async function generateSuggestedQuestions() {
-  const messagesContainer = document.getElementById('sider-messages');
-
-  // Show loading
-  const loadingId = addLoadingMessage();
-
-  try {
-    const systemContent = 'You are Sider AI. Generate 4 relevant, interesting questions that a user might want to ask about the current page content. The questions should be concise and directly related to the page content. Return ONLY the questions, one per line, numbered 1-4.';
-
-    // Ensure page content is available
-    if (!pageContent || pageContent.length < 50) {
-      // Try to get content again if it's missing
-      pageContent = getPageContent();
-      if (!pageContent || pageContent.length < 50) {
-        throw new Error('Insufficient page content to generate questions.');
-      }
+    
+    .sider-clear-chat-btn:hover {
+        background: rgba(0, 0, 0, 0.1);
+        color: var(--text-color, #333);
     }
-
-    const truncatedContent = pageContent.substring(0, 15000);
-
-    const response = await fetch(GROQ_API_URL, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${GROQ_API_KEY}`
-      },
-      body: JSON.stringify({
-        model: 'llama-3.3-70b-versatile',
-        messages: [
-          {
-            role: 'system',
-            content: systemContent + `\n\nPage Content:\n${truncatedContent}`
-          },
-          {
-            role: 'user',
-            content: 'Generate 4 relevant questions about this page.'
-          }
-        ],
-        temperature: 0.7,
-        max_tokens: 500,
-        top_p: 1,
-        stream: false
-      })
-    });
-
-    if (!response.ok) {
-      throw new Error('Failed to generate questions');
+    
+    .sider-header-actions {
+        display: flex;
+        gap: 8px;
+        align-items: center;
     }
+`;
+document.head.appendChild(style);
 
-    const data = await response.json();
-    const questionsText = data.choices[0].message.content;
-
-    // Parse questions
-    const questions = questionsText
-      .split('\n')
-      .filter(q => q.trim())
-      .map(q => q.replace(/^\d+\.\s*/, '').trim())
-      .filter(q => q.length > 0)
-      .slice(0, 4);
-
-    // Remove loading
-    removeLoadingMessage(loadingId);
-
-    // Display questions as clickable buttons
-    displaySuggestedQuestions(questions);
-
-  } catch (error) {
-    console.error('Error generating questions:', error);
-    removeLoadingMessage(loadingId);
-    addMessage('assistant', '❌ Failed to generate questions. Please try again.');
-  }
-}
-
-// Display suggested questions as clickable buttons
-function displaySuggestedQuestions(questions) {
-  const messagesContainer = document.getElementById('sider-messages');
-
-  const questionsDiv = document.createElement('div');
-  questionsDiv.className = 'sider-message sider-message-assistant';
-
-  const questionsHTML = questions.map((q, index) => {
-    return `<button class="suggested-question-btn" data-question="${q.replace(/"/g, '&quot;')}">${q}</button>`;
-  }).join('');
-
-  questionsDiv.innerHTML = `
-    <div class="sider-message-content">
-      <div class="sider-message-bubble">
-        <strong>Suggested Questions:</strong>
-      </div>
-      <div class="suggested-questions-container">
-        ${questionsHTML}
-      </div>
-    </div>
-  `;
-
-  messagesContainer.appendChild(questionsDiv);
-  messagesContainer.scrollTop = messagesContainer.scrollHeight;
-
-  // Add click handlers to question buttons
-  questionsDiv.querySelectorAll('.suggested-question-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const question = btn.getAttribute('data-question');
-      // Add to conversation history and send
-      const inputField = document.getElementById('sider-input');
-      inputField.value = question;
-      setTimeout(() => sendMessage(), 100);
-    });
-  });
-}
-
-// Handle messages from popup
-chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-  if (request.action === 'getPageContent') {
-    sendResponse({ content: pageContent });
-  }
-});
